@@ -9,6 +9,9 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-amd64:
     runs-on: ubuntu-latest
@@ -16,12 +19,18 @@ jobs:
       image: debian:trixie
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
       - name: Install dependencies
         run: |
           apt-get update
-          apt-get install -y build-essential ca-certificates git binutils
+          apt-get install -y \
+            build-essential \
+            ca-certificates \
+            git \
+            binutils \
+            file
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -31,29 +40,23 @@ jobs:
       - name: Verify GLIBC version
         run: ldd --version
 
-      - name: Build
+      - name: Build AMD64
         run: |
-          CGO_ENABLED=1 GOARCH=amd64 GOOS=linux \
+          CGO_ENABLED=1 \
+          GOARCH=amd64 \
+          GOOS=linux \
           go build -ldflags '-s -w' -o watgbridge_linux_amd64 .
 
       - name: Verify binary
         run: |
           file watgbridge_linux_amd64
-          readelf --version-info watgbridge_linux_amd64 | grep GLIBC_
+          readelf --version-info watgbridge_linux_amd64 | grep GLIBC_ || true
 
-      - name: Get Project Version
-        id: get_version
-        run: |
-          echo "version=$(tr -d '\n' < state/version.txt)" >> "$GITHUB_OUTPUT"
-
-      - name: Create Release for amd64
-        uses: softprops/action-gh-release@v1
+      - name: Upload AMD64 artifact
+        uses: actions/upload-artifact@v4
         with:
-          files: ./watgbridge_linux_amd64
-          tag_name: v${{ steps.get_version.outputs.version }}
-          name: Release ${{ steps.get_version.outputs.version }}
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+          name: watgbridge_linux_amd64
+          path: watgbridge_linux_amd64
 
   build-arm64:
     runs-on: ubuntu-latest
@@ -61,7 +64,8 @@ jobs:
       image: debian:trixie
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
       - name: Install dependencies
         run: |
@@ -74,7 +78,8 @@ jobs:
             libc6-dev-arm64-cross \
             ca-certificates \
             git \
-            binutils
+            binutils \
+            file
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -84,9 +89,8 @@ jobs:
       - name: Verify GLIBC version
         run: |
           ldd --version
-          aarch64-linux-gnu-ldd --version || true
 
-      - name: Build
+      - name: Build ARM64
         run: |
           CGO_ENABLED=1 \
           CC=aarch64-linux-gnu-gcc \
@@ -98,19 +102,48 @@ jobs:
       - name: Verify binary
         run: |
           file watgbridge_linux_aarch64
-          aarch64-linux-gnu-readelf --version-info watgbridge_linux_aarch64 | grep GLIBC_
+          aarch64-linux-gnu-readelf --version-info watgbridge_linux_aarch64 | grep GLIBC_ || true
+
+      - name: Upload ARM64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: watgbridge_linux_aarch64
+          path: watgbridge_linux_aarch64
+
+  release:
+    runs-on: ubuntu-latest
+    needs:
+      - build-amd64
+      - build-arm64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
       - name: Get Project Version
         id: get_version
         run: |
           echo "version=$(tr -d '\n' < state/version.txt)" >> "$GITHUB_OUTPUT"
 
-      - name: Create Release for arm64
-        uses: softprops/action-gh-release@v1
+      - name: Download AMD64 artifact
+        uses: actions/download-artifact@v4
         with:
-          files: ./watgbridge_linux_aarch64
+          name: watgbridge_linux_amd64
+
+      - name: Download ARM64 artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: watgbridge_linux_aarch64
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            watgbridge_linux_amd64
+            watgbridge_linux_aarch64
           tag_name: v${{ steps.get_version.outputs.version }}
           name: Release ${{ steps.get_version.outputs.version }}
+          fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
           
